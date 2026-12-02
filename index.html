@@ -1,0 +1,514 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slip Matcher</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Space+Grotesk:wght@600;700&display=swap">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+/* Layout: inputs on the left (PDF drop zone, sheet lines), results on the right, mismatches always first. Stacks on phones. */
+:root {
+  --bg: #f3f5f7;
+  --surface: #ffffff;
+  --fg: #16202b;
+  --muted: #5b6978;
+  --line: #d9e0e7;
+  --accent: #1f5fbf;
+  --accent-fg: #ffffff;
+  --bad: #b3261e;
+  --bad-bg: #fdecea;
+  --good: #1b7a43;
+  --good-bg: #e6f4ec;
+  --warn: #8a5a00;
+  --warn-bg: #fff3d6;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-head: "Space Grotesk", "Inter", system-ui, sans-serif;
+  --font-code: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f151c; --surface: #17202a; --fg: #e6ecf2; --muted: #93a1b0; --line: #2a3643;
+    --accent: #6ea8ff; --accent-fg: #0b1522;
+    --bad: #ff8a80; --bad-bg: #3a1f1e; --good: #6fd39a; --good-bg: #16301f; --warn: #f2c35b; --warn-bg: #3a2f12;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f151c; --surface: #17202a; --fg: #e6ecf2; --muted: #93a1b0; --line: #2a3643;
+  --accent: #6ea8ff; --accent-fg: #0b1522;
+  --bad: #ff8a80; --bad-bg: #3a1f1e; --good: #6fd39a; --good-bg: #16301f; --warn: #f2c35b; --warn-bg: #3a2f12;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 15px; line-height: 1.5;
+  padding-block: 20px 48px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.wrap { max-width: 1180px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+h1 { font-family: var(--font-head); font-size: 1.6rem; margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
+h2 { font-family: var(--font-head); font-size: 1.05rem; margin: 0 0 10px; }
+.sub { color: var(--muted); margin: 4px 0 0; max-width: 62ch; }
+.grid { display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 1fr); gap: 18px; align-items: start; }
+@media (max-width: 860px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0; }
+.stack { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.drop { border: 1.5px dashed var(--line); border-radius: 8px; padding: 16px; text-align: center; color: var(--muted); cursor: pointer; }
+.drop.over, .drop:focus-visible { border-color: var(--accent); color: var(--fg); outline: none; }
+.drop strong { color: var(--fg); }
+.files { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.chip { display: inline-flex; align-items: center; gap: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: 3px 4px 3px 12px; font-size: 13px; }
+.chip code { font-family: var(--font-code); }
+.chip button { border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1; padding: 2px 8px; border-radius: 999px; }
+.chip button:hover { color: var(--bad); }
+textarea { width: 100%; min-height: 260px; resize: vertical; font-family: var(--font-code); font-size: 14px; line-height: 1.6;
+  background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+textarea:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hint { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+button.btn { font: inherit; font-weight: 600; border-radius: 8px; padding: 9px 16px; cursor: pointer; border: 1px solid var(--line); background: var(--surface); color: var(--fg); }
+button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+button.btn:hover { filter: brightness(0.96); }
+.badge { display: inline-block; font-size: 12px; font-weight: 600; border-radius: 999px; padding: 1px 9px; }
+.banner { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; border-radius: 10px; padding: 14px 16px; font-weight: 600; }
+.banner.bad { background: var(--bad-bg); color: var(--bad); }
+.banner.good { background: var(--good-bg); color: var(--good); }
+.banner.idle { background: var(--bg); color: var(--muted); border: 1px solid var(--line); }
+.banner .big { font-family: var(--font-head); font-size: 1.15rem; }
+.stats { display: flex; flex-wrap: wrap; gap: 6px 18px; font-weight: 500; font-size: 14px; }
+.stats span b { font-variant-numeric: tabular-nums; }
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th { text-align: left; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td { padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+td.code { font-family: var(--font-code); font-weight: 500; white-space: nowrap; }
+td.num { text-align: right; font-family: var(--font-code); }
+tr:last-child td { border-bottom: 0; }
+.diff-s { color: var(--bad); font-weight: 600; }
+.sec-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.sec-head h2 { margin: 0; }
+.bad-pill { background: var(--bad-bg); color: var(--bad); }
+.warn-pill { background: var(--warn-bg); color: var(--warn); }
+.good-pill { background: var(--good-bg); color: var(--good); }
+.maybe { color: var(--muted); font-size: 13px; }
+.maybe code { font-family: var(--font-code); color: var(--fg); }
+.warnbox { background: var(--warn-bg); color: var(--warn); border-radius: 8px; padding: 10px 12px; font-size: 14px; }
+.warnbox code { font-family: var(--font-code); }
+.empty { color: var(--muted); padding: 6px 0; }
+details summary { cursor: pointer; font-weight: 600; }
+.aigrid { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 8px 10px; align-items: center; font-size: 14px; }
+.aigrid input, .aigrid select { font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; min-width: 0; }
+.top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: flex-start; }
+@media (prefers-reduced-motion: no-preference) { button.btn, .drop { transition: filter .15s, border-color .15s; } }
+</style>
+</head><body>
+
+<div class="wrap">
+  <div class="top">
+    <div>
+      <h1>Slip Matcher</h1>
+      <p class="sub">Load the ERP delivery slip PDF, type the lines from your handwritten sheet, and see only what does not match. Nothing leaves your browser.</p>
+    </div>
+    <button class="btn" id="themeBtn" type="button">Light / Dark</button>
+  </div>
+
+  <div class="grid">
+    <div class="stack">
+      <div class="card">
+        <h2>1. Delivery slip PDF</h2>
+        <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose PDF files">
+          <strong>Tap to choose PDFs</strong> or drop them here<br>
+          <span style="font-size:13px">You can add several slips for one container.</span>
+        </div>
+        <input id="file" type="file" accept="application/pdf" multiple hidden>
+        <div class="files" id="files"></div>
+        <p class="hint" id="pdfmsg"></p>
+      </div>
+      <div class="card">
+        <h2>2. Read sheet photos with AI <span class="badge good-pill">optional</span></h2>
+        <div class="aigrid">
+          <label for="prov">AI service</label>
+          <select id="prov"><option value="gemini">Google Gemini (free tier)</option><option value="claude">Claude (paid, per photo)</option></select>
+          <label for="key">API key</label>
+          <input id="key" type="password" autocomplete="off" placeholder="Paste your key (kept on this device only)">
+          <label for="model">Model</label>
+          <input id="model" type="text" spellcheck="false">
+        </div>
+        <input id="photos" type="file" accept="image/*" multiple hidden>
+        <div class="row"><button class="btn" id="pickPhotos" type="button">Choose sheet photos</button><button class="btn primary" id="readPhotos" type="button" disabled>Read photos</button></div>
+        <p class="hint" id="aimsg">The AI writes the lines into the box below. Always look them over before pressing Check match: handwriting is easy to misread.</p>
+      </div>
+      <div class="card">
+        <h2>3. Handwritten sheet</h2>
+        <textarea id="sheet" spellcheck="false" aria-label="Sheet lines" placeholder="One line per item, code then quantity:&#10;4020-25 6&#10;K87-54 12&#10;3116-82 = 1pcs&#10;&#10;Quantity is 1 if you leave it out."></textarea>
+        <p class="hint">Write the code the way it is on the sheet. The prefix (B, K, BALI) and a missing leading zero (5350-3 or 5350-03) are ignored when matching. Crossed-out lines: just do not type them.</p>
+        <div class="row">
+          <button class="btn primary" id="go" type="button">Check match</button>
+          <button class="btn" id="example" type="button">Load example</button>
+          <button class="btn" id="clear" type="button">Clear</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="stack" id="out" aria-live="polite"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var pdfs = []; // {name, order, rows:[{code,qty}]}
+
+  /* ---------- theme toggle ---------- */
+  $("themeBtn").addEventListener("click", function () {
+    var root = document.documentElement;
+    var dark = root.getAttribute("data-theme") === "dark" ||
+      (!root.getAttribute("data-theme") && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    root.setAttribute("data-theme", dark ? "light" : "dark");
+  });
+
+  /* ---------- PDF reading ---------- */
+  if (window.pdfjsLib) {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+  }
+
+  function pageLines(items) {
+    var its = items.filter(function (i) { return i.str && i.str.trim(); })
+      .map(function (i) { return { s: i.str, x: i.transform[4], y: i.transform[5] }; });
+    its.sort(function (a, b) { return b.y - a.y || a.x - b.x; });
+    var lines = [], cur = null;
+    its.forEach(function (it) {
+      if (cur && Math.abs(cur.y - it.y) <= 3) { cur.items.push(it); }
+      else { cur = { y: it.y, items: [it] }; lines.push(cur); }
+    });
+    return lines.map(function (l) {
+      l.items.sort(function (a, b) { return a.x - b.x; });
+      return l.items.map(function (i) { return i.s; }).join("  ");
+    });
+  }
+
+  function parseSlip(lines) {
+    var text = lines.join("\n");
+    var om = text.match(/[A-Z]+\/[A-Z0-9]+\/\d{3,6}/);
+    var rows = [];
+    var rowRe = /^\s*(\d{1,3})\s+\[([A-Za-z0-9\-]+)\]/;
+    var numRe = /(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}(?!\d)/g;
+    function pick(s) {
+      var m = s.match(numRe);
+      if (!m) return null;
+      var v = m.length >= 2 ? m[m.length - 2] : m[0];
+      return parseFloat(v.replace(/,/g, ""));
+    }
+    for (var i = 0; i < lines.length; i++) {
+      var m = lines[i].match(rowRe);
+      if (!m) continue;
+      var qty = pick(lines[i].slice(m[0].length));
+      if (qty === null && lines[i + 1] && !rowRe.test(lines[i + 1])) qty = pick(lines[i + 1]);
+      rows.push({ n: parseInt(m[1], 10), code: m[2], qty: qty === null ? 1 : qty });
+    }
+    return { order: om ? om[0] : "", rows: rows };
+  }
+
+  function readPdf(file) {
+    return file.arrayBuffer().then(function (buf) {
+      return pdfjsLib.getDocument({ data: buf }).promise;
+    }).then(function (doc) {
+      var jobs = [];
+      for (var p = 1; p <= doc.numPages; p++) {
+        jobs.push(doc.getPage(p).then(function (pg) { return pg.getTextContent(); })
+          .then(function (tc) { return pageLines(tc.items); }));
+      }
+      return Promise.all(jobs);
+    }).then(function (pages) {
+      var all = [].concat.apply([], pages);
+      var r = parseSlip(all);
+      r.name = file.name;
+      return r;
+    });
+  }
+
+  function addFiles(list) {
+    var arr = Array.prototype.slice.call(list).filter(function (f) { return /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name); });
+    if (!arr.length) return;
+    if (!window.pdfjsLib) { $("pdfmsg").textContent = "The PDF reader did not load. Check your connection and reload."; return; }
+    $("pdfmsg").textContent = "Reading…";
+    Promise.all(arr.map(readPdf)).then(function (res) {
+      res.forEach(function (r) { pdfs.push(r); });
+      $("pdfmsg").textContent = "";
+      var empty = res.filter(function (r) { return !r.rows.length; });
+      if (empty.length) $("pdfmsg").textContent = "No item lines found in: " + empty.map(function (e) { return e.name; }).join(", ") + ". Is it a scanned image PDF?";
+      renderFiles(); run();
+    }).catch(function (e) { $("pdfmsg").textContent = "Could not read that PDF (" + (e && e.message || e) + ")."; });
+  }
+
+  function renderFiles() {
+    var box = $("files"); box.innerHTML = "";
+    pdfs.forEach(function (p, i) {
+      var c = document.createElement("span"); c.className = "chip";
+      var label = document.createElement("span");
+      var code = document.createElement("code"); code.textContent = p.order || p.name;
+      label.appendChild(code); label.appendChild(document.createTextNode(" · " + p.rows.length + " lines"));
+      var x = document.createElement("button"); x.type = "button"; x.textContent = "×"; x.setAttribute("aria-label", "Remove " + (p.order || p.name));
+      x.addEventListener("click", function () { pdfs.splice(i, 1); renderFiles(); run(); });
+      c.appendChild(label); c.appendChild(x); box.appendChild(c);
+    });
+  }
+
+  var drop = $("drop"), fileIn = $("file");
+  drop.addEventListener("click", function () { fileIn.click(); });
+  drop.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fileIn.click(); } });
+  fileIn.addEventListener("change", function () { addFiles(fileIn.files); fileIn.value = ""; });
+  ["dragenter", "dragover"].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add("over"); }); });
+  ["dragleave", "drop"].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove("over"); }); });
+  drop.addEventListener("drop", function (e) { addFiles(e.dataTransfer.files); });
+
+  /* ---------- sheet parsing ---------- */
+  var sheetRe = /^\s*([A-Za-z]{0,5}\d+[A-Za-z]?)\s*[-–—]\s*(\d+[A-Za-z]{0,2})\s*(?:[=:x×*\s]\s*(\d+)\s*(?:pcs?)?)?\s*$/i;
+  function parseSheet(text) {
+    var rows = [], bad = [];
+    text.split(/\r?\n/).forEach(function (ln, idx) {
+      if (!ln.trim()) return;
+      var m = ln.match(sheetRe);
+      if (!m) { bad.push(ln.trim()); return; }
+      rows.push({ code: (m[1] + "-" + m[2]).toUpperCase(), qty: m[3] ? parseInt(m[3], 10) : 1 });
+    });
+    return { rows: rows, bad: bad };
+  }
+
+  /* ---------- matching ---------- */
+  function norm(code) {
+    var c = code.toUpperCase().replace(/\s+/g, "");
+    var i = c.lastIndexOf("-");
+    var a = c.slice(0, i), b = c.slice(i + 1);
+    a = a.replace(/^(BALLI|BALI|B|K)(?=\d)/, "");
+    if (/^\d$/.test(b)) b = "0" + b;
+    return a + "-" + b;
+  }
+  function group(rows) {
+    var g = {};
+    rows.forEach(function (r) {
+      var k = norm(r.code);
+      (g[k] = g[k] || { codes: [], qtys: [] });
+      g[k].codes.push(r.code); g[k].qtys.push(r.qty);
+    });
+    return g;
+  }
+  function lev(a, b) {
+    var d = [], i, j;
+    for (i = 0; i <= a.length; i++) { d[i] = [i]; }
+    for (j = 1; j <= b.length; j++) { d[0][j] = j; }
+    for (i = 1; i <= a.length; i++) for (j = 1; j <= b.length; j++)
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    return d[a.length][b.length];
+  }
+  function compare(sheetRows, pdfRows) {
+    var S = group(sheetRows), P = group(pdfRows);
+    var keys = {}; Object.keys(S).concat(Object.keys(P)).forEach(function (k) { keys[k] = 1; });
+    var qtyDiff = [], onlySheet = [], onlyPdf = [], repeats = [];
+    Object.keys(keys).sort().forEach(function (k) {
+      var s = (S[k] ? S[k].qtys.slice() : []), p = (P[k] ? P[k].qtys.slice() : []);
+      var sc = S[k] ? S[k].codes[0] : null, pc = P[k] ? P[k].codes[0] : null;
+      if (s.length > 1 || p.length > 1) repeats.push({ code: pc || sc, s: s.length, p: p.length });
+      // pair equal quantities first
+      for (var i = s.length - 1; i >= 0; i--) {
+        var j = p.indexOf(s[i]);
+        if (j >= 0) { s.splice(i, 1); p.splice(j, 1); }
+      }
+      while (s.length && p.length) { qtyDiff.push({ code: pc || sc, s: s.shift(), p: p.shift() }); }
+      s.forEach(function (q) { onlySheet.push({ key: k, code: sc, qty: q }); });
+      p.forEach(function (q) { onlyPdf.push({ key: k, code: pc, qty: q }); });
+    });
+    // near-match hints between the two unmatched lists
+    function hint(item, pool) {
+      var best = null, bd = 99;
+      pool.forEach(function (o) { var d = lev(item.key, o.key); if (d < bd) { bd = d; best = o; } });
+      return bd <= 2 && best ? best : null;
+    }
+    onlySheet.forEach(function (x) { x.maybe = hint(x, onlyPdf); });
+    onlyPdf.forEach(function (x) { x.maybe = hint(x, onlySheet); });
+    var sum = function (r) { return r.reduce(function (a, b) { return a + b.qty; }, 0); };
+    return { qtyDiff: qtyDiff, onlySheet: onlySheet, onlyPdf: onlyPdf, repeats: repeats,
+      sLines: sheetRows.length, pLines: pdfRows.length, sPcs: sum(sheetRows), pPcs: sum(pdfRows) };
+  }
+
+  /* ---------- rendering ---------- */
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
+  function table(heads, rows) {
+    var w = el("div", "tablewrap"), t = el("table"), th = el("thead"), tr = el("tr");
+    heads.forEach(function (h) { tr.appendChild(el("th", "", h)); });
+    th.appendChild(tr); t.appendChild(th);
+    var tb = el("tbody");
+    rows.forEach(function (r) {
+      var row = el("tr");
+      r.forEach(function (c) {
+        var td = el("td", c.cls || "");
+        if (c.node) td.appendChild(c.node); else td.textContent = c.t;
+        row.appendChild(td);
+      });
+      tb.appendChild(row);
+    });
+    t.appendChild(tb); w.appendChild(t); return w;
+  }
+  function section(title, pillCls, count, body) {
+    var c = el("div", "card"), h = el("div", "sec-head");
+    h.appendChild(el("h2", "", title)); h.appendChild(el("span", "badge " + pillCls, String(count)));
+    c.appendChild(h); c.appendChild(body); return c;
+  }
+  function maybeNode(m) {
+    var n = el("span", "maybe");
+    if (!m) return n;
+    n.appendChild(document.createTextNode("Maybe the same as "));
+    var c = document.createElement("code"); c.textContent = m.code + " (" + m.qty + ")"; n.appendChild(c);
+    return n;
+  }
+
+  var lastReport = "";
+  function run() {
+    var out = $("out"); out.innerHTML = "";
+    var sh = parseSheet($("sheet").value);
+    var pRows = [].concat.apply([], pdfs.map(function (p) { return p.rows; }));
+    if (!pdfs.length || !sh.rows.length) {
+      var b = el("div", "banner idle");
+      b.appendChild(el("span", "", !pdfs.length && !sh.rows.length ? "Add a PDF and type the sheet lines, then press Check match."
+        : !pdfs.length ? "Now add the delivery slip PDF." : "Now type the sheet lines."));
+      out.appendChild(b); lastReport = ""; return;
+    }
+    var r = compare(sh.rows, pRows);
+    var n = r.qtyDiff.length + r.onlySheet.length + r.onlyPdf.length;
+    var orders = pdfs.map(function (p) { return p.order || p.name; }).join(", ");
+
+    var ban = el("div", "banner " + (n ? "bad" : "good"));
+    ban.appendChild(el("span", "big", n ? n + " difference" + (n > 1 ? "s" : "") + " found" : "Everything matches"));
+    var st = el("div", "stats");
+    function stat(label, a, b) {
+      var s = el("span"); s.appendChild(document.createTextNode(label + " "));
+      var bb = document.createElement("b"); bb.textContent = a + " sheet / " + b + " PDF"; s.appendChild(bb);
+      if (a !== b) { bb.className = "diff-s"; }
+      st.appendChild(s);
+    }
+    stat("Lines", r.sLines, r.pLines); stat("Pieces", r.sPcs, r.pPcs);
+    ban.appendChild(st); out.appendChild(ban);
+
+    if (sh.bad.length) {
+      var wb = el("div", "warnbox");
+      wb.appendChild(document.createTextNode("Could not read " + sh.bad.length + " sheet line" + (sh.bad.length > 1 ? "s" : "") + ", so they are not counted: "));
+      sh.bad.forEach(function (l, i) { var c = document.createElement("code"); c.textContent = l; wb.appendChild(c); if (i < sh.bad.length - 1) wb.appendChild(document.createTextNode(" · ")); });
+      out.appendChild(wb);
+    }
+
+    var rep = ["Slip: " + orders];
+    if (r.qtyDiff.length) {
+      out.appendChild(section("Quantity differs", "bad-pill", r.qtyDiff.length,
+        table(["Code", "Sheet", "PDF"], r.qtyDiff.map(function (d) { return [{ t: d.code, cls: "code" }, { t: d.s, cls: "num diff-s" }, { t: d.p, cls: "num" }]; }))));
+      r.qtyDiff.forEach(function (d) { rep.push(d.code + ": sheet " + d.s + ", PDF " + d.p); });
+    }
+    if (r.onlySheet.length) {
+      out.appendChild(section("On the sheet, not in the PDF", "bad-pill", r.onlySheet.length,
+        table(["Code", "Sheet qty", ""], r.onlySheet.map(function (d) { return [{ t: d.code, cls: "code" }, { t: d.qty, cls: "num" }, { node: maybeNode(d.maybe) }]; }))));
+      r.onlySheet.forEach(function (d) { rep.push(d.code + " = " + d.qty + ": on sheet, missing in PDF"); });
+    }
+    if (r.onlyPdf.length) {
+      out.appendChild(section("In the PDF, not on the sheet", "bad-pill", r.onlyPdf.length,
+        table(["Code", "PDF qty", ""], r.onlyPdf.map(function (d) { return [{ t: d.code, cls: "code" }, { t: d.qty, cls: "num" }, { node: maybeNode(d.maybe) }]; }))));
+      r.onlyPdf.forEach(function (d) { rep.push(d.code + " = " + d.qty + ": in PDF, missing on sheet"); });
+    }
+    if (!n) rep.push("No differences. Lines " + r.sLines + ", pieces " + r.sPcs + ".");
+    else rep.push("Lines " + r.sLines + " sheet / " + r.pLines + " PDF. Pieces " + r.sPcs + " sheet / " + r.pPcs + " PDF.");
+
+    if (r.repeats.length) {
+      var d = el("details", "card"); d.appendChild(el("summary", "", "Repeated codes to confirm (" + r.repeats.length + ")"));
+      d.appendChild(table(["Code", "Sheet", "PDF"], r.repeats.map(function (x) {
+        return [{ t: x.code, cls: "code" }, { t: x.s + "×", cls: "num" }, { t: x.p + "×", cls: "num" }];
+      })));
+      out.appendChild(d);
+    }
+
+    var cp = el("div", "row"); cp.style.marginTop = "0";
+    var btn = el("button", "btn", "Copy report"); btn.type = "button";
+    lastReport = rep.join("\n");
+    btn.addEventListener("click", function () {
+      function fallback() { btn.textContent = "Select and copy below"; var ta = document.createElement("textarea"); ta.value = lastReport; ta.style.minHeight = "120px"; ta.style.marginTop = "8px"; cp.parentNode.appendChild(ta); ta.select(); }
+      try { navigator.clipboard.writeText(lastReport).then(function () { btn.textContent = "Copied"; setTimeout(function () { btn.textContent = "Copy report"; }, 1500); }, fallback); }
+      catch (e) { fallback(); }
+    });
+    cp.appendChild(btn); out.appendChild(cp);
+  }
+
+  $("go").addEventListener("click", run);
+  $("sheet").addEventListener("input", function () { clearTimeout(run.t); run.t = setTimeout(run, 350); });
+  $("clear").addEventListener("click", function () { pdfs = []; $("sheet").value = ""; renderFiles(); $("pdfmsg").textContent = ""; run(); });
+
+  /* ---------- example (marked sample data) ---------- */
+  $("example").addEventListener("click", function () {
+    var slip = [["K628-15",2],["K616-08",2],["B3061-01",1],["K616-04",4],["K613-31",1],["B3275-35",1],["K628-17",1],["K616-01",1],["BALI4020-25",6],["B5350-03",1],["K87-54",12]];
+    pdfs = [{ name: "Example slip.pdf", order: "EXAMPLE/00000", rows: slip.map(function (r, i) { return { n: i + 1, code: r[0], qty: r[1] }; }) }];
+    $("sheet").value = "628-15 2\n616-08 2\n3061-01 1\n616-04 4\n613-31 1\n3275-35 1\n628-17 2\n616-01 4\n4020-25 6\n5350-3 1\nK87-54 12\n616-02 4";
+    $("pdfmsg").textContent = "Example data. Press Clear to start your own.";
+    renderFiles(); run();
+  });
+
+  /* ---------- AI photo reading ---------- */
+  var PROMPT = "These are photos of handwritten warehouse receiving sheets. List every line item that was received, one per line, as: CODE QTY (for example 4020-25 6 or K87-54 12). " +
+    "Codes look like 4020-25, K87-54, 3116-82, B2000013-13. The quantity is the number after = or before 'pcs'; use 1 if none is written. " +
+    "Skip lines that are crossed out. If a line is hard to read, still give your best guess and add ' ?' at the end. Output only the lines, no other text.";
+  var DEFAULT_MODEL = { gemini: "gemini-2.0-flash", claude: "claude-sonnet-5-5" };
+  var photos = [];
+  function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) {} return null; }
+  var prov = $("prov"), keyIn = $("key"), modelIn = $("model");
+  prov.value = store("sm_prov") || "gemini";
+  function loadProv() { keyIn.value = store("sm_key_" + prov.value) || ""; modelIn.value = store("sm_model_" + prov.value) || DEFAULT_MODEL[prov.value]; }
+  loadProv();
+  prov.addEventListener("change", function () { store("sm_prov", prov.value); loadProv(); });
+  keyIn.addEventListener("change", function () { store("sm_key_" + prov.value, keyIn.value.trim()); });
+  modelIn.addEventListener("change", function () { store("sm_model_" + prov.value, modelIn.value.trim()); });
+  $("pickPhotos").addEventListener("click", function () { $("photos").click(); });
+  $("photos").addEventListener("change", function (e) {
+    photos = Array.prototype.slice.call(e.target.files); e.target.value = "";
+    $("readPhotos").disabled = !photos.length;
+    $("aimsg").textContent = photos.length ? photos.length + " photo(s) ready. Press Read photos." : "";
+  });
+  function shrink(file) {
+    return new Promise(function (res, rej) {
+      var url = URL.createObjectURL(file), im = new Image();
+      im.onload = function () {
+        var s = Math.min(1, 1800 / Math.max(im.width, im.height)), c = document.createElement("canvas");
+        c.width = Math.round(im.width * s); c.height = Math.round(im.height * s);
+        c.getContext("2d").drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+        res(c.toDataURL("image/jpeg", 0.88).split(",")[1]);
+      };
+      im.onerror = function () { rej(new Error("Could not open " + file.name)); };
+      im.src = url;
+    });
+  }
+  function callAI(images) {
+    var key = keyIn.value.trim(), model = modelIn.value.trim() || DEFAULT_MODEL[prov.value];
+    if (!key) return Promise.reject(new Error("Paste your API key first."));
+    if (prov.value === "gemini") {
+      var parts = [{ text: PROMPT }].concat(images.map(function (b) { return { inline_data: { mime_type: "image/jpeg", data: b } }; }));
+      return fetch("https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent?key=" + encodeURIComponent(key), {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ contents: [{ parts: parts }] })
+      }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error((j.error && j.error.message) || r.status); return j; }); })
+        .then(function (j) { return j.candidates[0].content.parts.map(function (p) { return p.text || ""; }).join("\n"); });
+    }
+    var content = images.map(function (b) { return { type: "image", source: { type: "base64", media_type: "image/jpeg", data: b } }; });
+    content.push({ type: "text", text: PROMPT });
+    return fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01", "anthropic-dangerous-direct-browser-access": "true" },
+      body: JSON.stringify({ model: model, max_tokens: 3000, messages: [{ role: "user", content: content }] })
+    }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error((j.error && j.error.message) || r.status); return j; }); })
+      .then(function (j) { return j.content.map(function (p) { return p.text || ""; }).join("\n"); });
+  }
+  $("readPhotos").addEventListener("click", function () {
+    var btn = $("readPhotos"); btn.disabled = true; $("aimsg").textContent = "Reading… this can take 10 to 30 seconds.";
+    store("sm_key_" + prov.value, keyIn.value.trim()); store("sm_model_" + prov.value, modelIn.value.trim());
+    Promise.all(photos.map(shrink)).then(callAI).then(function (text) {
+      text = text.replace(/```[a-z]*/g, "").trim();
+      var ta = $("sheet"); ta.value = (ta.value.trim() ? ta.value.trim() + "\n" : "") + text;
+      $("aimsg").textContent = "Done. Lines marked with ? were hard to read. Check them against the sheet, then press Check match.";
+      run();
+    }).catch(function (e) { $("aimsg").textContent = "AI error: " + (e && e.message || e); })
+      .then(function () { btn.disabled = !photos.length; });
+  });
+
+  run();
+})();
+</script>
+</body></html>
